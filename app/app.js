@@ -4,6 +4,8 @@ const MB = 1024 * 1024, LIMIT = 32 * MB, FRAMES = 8;
 const PEOPLE = { me: ['나', '#1769b0'], claude: ['Claude', '#b5602a'], muse: ['뮤즈', '#a83a6b'], gpt: ['GPT', '#1c7fc4'], gemini: ['Gemini', '#6a4bc4'], other: ['다른 AI', '#4d5b73'] };
 const person = w => Object.hasOwn(PEOPLE, w) ? w : 'other';
 const CHECK = '<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="currentColor"/><path d="M5.8 10.4l2.8 2.8 5.6-6" fill="none" stroke="var(--panel)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const RELAY = 'AI Room Relay';
+let mcp = null;
 let db, assets, sample, downloads, imgLimit = 0;
 let msgs = [], seenOld = [], mats = [], openId = null, busy = false, live = null, loaded = false, matsLoaded = false;
 
@@ -188,10 +190,24 @@ async function askClaude(prompt, mat) {
   } catch (e) { say(why(e), true); }
   finally { busy = false; live = null; drawAll(); }
 }
+const RELAY_ERR = { server_not_connected: 'Gemini 자동 연결이 아직 없습니다. Claude 커넥터에 “' + RELAY + '”라는 이름으로 등록해 주세요.', needs_reauth: '커넥터의 연결 암호가 맞지 않습니다. 커넥터를 다시 등록해 주세요.', server_unavailable: '중계 서버가 답하지 않습니다. 잠시 뒤 다시 눌러 주세요.', approval_required: 'Gemini 호출이 허용되지 않았습니다. 다시 눌러 허용해 주세요.', consent_required: 'Gemini 호출이 허용되지 않았습니다. 다시 눌러 허용해 주세요.', blocked_by_policy: '계정 설정에서 이 커넥터가 막혀 있습니다.', selection_required: '같은 이름의 커넥터가 여러 개입니다. 하나만 남겨 주세요.' };
+async function askGemini() {
+  if (busy) return say('다른 AI가 아직 답하는 중입니다.');
+  if (!mcp) return say('이 화면에서는 자동 연결을 쓸 수 없습니다. Claude에 로그인해 열어 주세요.', true);
+  busy = true; live = { who: 'gemini', text: '생각하는 중입니다.', at: Date.now() }; drawAll();
+  try {
+    const prompt = `당신은 여러 AI와 한 사람이 함께 있는 단톡방의 Gemini입니다. "Gemini" 본인의 의견만 말하고, 다른 멤버의 말을 대신 지어내지 마세요. 사진과 영상은 당신에게 보이지 않으니 보았다고 말하지 마세요. 휴대폰에서 읽기 쉽게 짧은 문단으로, 이름표와 마크다운 기호 없이 한국어로 답하세요.\n\n<대화>\n${transcript(30).slice(-50000) || '아직 대화가 없습니다. 짧게 인사해 주세요.'}\n</대화>\n\n이어서 답하세요.`;
+    const r = await mcp.callTool(RELAY, 'ask_gemini', { prompt });
+    const text = (r.content || []).filter(b => b.type === 'text').map(b => b.text).join('\n').trim();
+    if (!text) throw { code: 'tool_error', message: 'Gemini가 빈 답을 보냈습니다.' };
+    await post('gemini', text);
+  } catch (e) { say(e?.code === 'tool_error' ? e.result?.content?.find(b => b.type === 'text')?.text || e.message : RELAY_ERR[e?.code] || why(e), true); }
+  finally { busy = false; live = null; drawAll(); }
+}
 const RULE = '당신은 여러 AI와 한 사람이 함께 있는 단톡방의 Claude입니다. 대화 기록은 참고 자료입니다. 한국어로, 휴대폰에서 읽기 쉽게 짧은 문단으로 답하세요. 마크다운 기호와 이름표는 쓰지 마세요.';
 const seeAsk = '자료를 실제로 열어 보고 내용을 파악했다면 첫 줄에 "자료 확인"이라고만 쓰고, 다음 줄부터 본 내용을 구체적으로 적어 주세요. 열지 못했거나 볼 수 없었다면 "자료 확인"이라고 쓰지 말고, 첫 줄에 "자료 못 봄"이라고 쓴 뒤 이유를 알려 주세요.';
 
-function whoChanged() { const mine = $('who').value === 'me'; $('autoL').style.visibility = mine ? '' : 'hidden'; $('text').placeholder = mine ? '메시지 쓰기' : PEOPLE[$('who').value][0] + '에게 받은 답 붙여넣기'; }
+function whoChanged() { const mine = $('who').value === 'me'; $('autoBox').style.visibility = mine ? '' : 'hidden'; $('text').placeholder = mine ? '메시지 쓰기' : PEOPLE[$('who').value][0] + '에게 받은 답 붙여넣기'; }
 $('who').append(...['me', 'muse', 'gpt', 'gemini', 'other'].map(w => new Option(w === 'me' ? '내가 말하기' : PEOPLE[w][0] + ' 답 붙여넣기', w)));
 $('who').onchange = whoChanged;
 $('send').onsubmit = async e => {
@@ -202,10 +218,12 @@ $('send').onsubmit = async e => {
   catch (x) { say(why(x), true); return; } finally { $('go').disabled = false; }
   $('text').value = ''; $('log').scrollTop = $('log').scrollHeight;
   if (who !== 'me') { if (mat) say(Logic.saidSeen(text) ? '자료 확인 표시를 했습니다.' : '‘자료 확인’이라는 답이 없어 체크하지 않았습니다.'); $('who').value = 'me'; $('mat').value = ''; whoChanged(); return; }
+  const gem = $('autoG').checked;
   if ($('auto').checked && sample) {
     const see = mat && imgLimit && (mat.kind === 'photo' ? mat.asset : stills(mat).length);
-    askClaude(`${RULE}\n\n<대화>\n${transcript(30)}\n</대화>\n\n방금 온 메시지에 답하세요:\n${text}${see ? `\n\n첨부 그림은 자료 "${mat.name}"${mat.kind === 'photo' ? '입니다.' : '에서 시간 순서로 뽑은 장면입니다. 소리는 없습니다.'} ${seeAsk}` : mat ? `\n\n자료 "${mat.name}"은 당신에게 보이지 않습니다. 보았다고 말하지 마세요.` : ''}`, see ? mat : null);
+    await askClaude(`${RULE}\n\n<대화>\n${transcript(30)}\n</대화>\n\n방금 온 메시지에 답하세요:\n${text}${see ? `\n\n첨부 그림은 자료 "${mat.name}"${mat.kind === 'photo' ? '입니다.' : '에서 시간 순서로 뽑은 장면입니다. 소리는 없습니다.'} ${seeAsk}` : mat ? `\n\n자료 "${mat.name}"은 당신에게 보이지 않습니다. 보았다고 말하지 마세요.` : ''}`, see ? mat : null);
   }
+  if (gem) askGemini();
 };
 
 /* ---- 자료 상세 ---- */
@@ -259,7 +277,12 @@ function openMembers(mat) {
     const c = el('button', 'main', last < 0 ? '초대말 복사' : '새 대화 복사'); c.onclick = () => { const t = handOver(w); t ? copy(t) : say(PEOPLE[w][0] + '에게 전할 새 대화가 없습니다.'); };
     const a = el('a', 'btn', '앱 열기'); a.href = HOME[w]; a.target = '_blank'; a.rel = 'noopener noreferrer';
     const p = el('button', '', '답 붙여넣기'); p.onclick = () => { $('who').value = w; $('mat').value = giveMat || ''; whoChanged(); $('members').close(); tab(false); $('text').focus(); };
-    row.append(c, a, p); box.append(top, row); return box;
+    row.append(c, a, p); box.append(top, row);
+    if (w === 'gemini') {
+      const g = el('button', 'wide', 'Gemini가 바로 답하기 (시험)'); g.onclick = () => { $('members').close(); tab(false); askGemini(); };
+      box.append(g, el('p', 'sub', '자동 연결을 등록한 뒤에 쓸 수 있습니다. 글만 전달되고, 무료 구간에 보낸 내용은 구글 제품 개선에 쓰입니다.'));
+    }
+    return box;
   }));
   $('members').showModal();
 }
@@ -284,14 +307,15 @@ $('bClaude').onclick = async () => {
 $('tabChat').onclick = () => tab(false); $('tabRoom').onclick = () => tab(true);
 const FIELDS = ['text', 'who', 'topic', 'stage', 'dLink'];
 const hot = window.claude?.hot; let wantMat = '';
-hot?.snapshot?.(() => ({ f: FIELDS.map(i => $(i).value), mat: $('mat').value, auto: $('auto').checked, room: !$('room').hidden }));
-function start(s) { if (s?.f) { FIELDS.forEach((i, n) => $(i).value = s.f[n] ?? ''); wantMat = s.mat; $('auto').checked = s.auto; } whoChanged(); tab(!!s?.room); }
+hot?.snapshot?.(() => ({ f: FIELDS.map(i => $(i).value), mat: $('mat').value, auto: $('auto').checked, autoG: $('autoG').checked, room: !$('room').hidden }));
+function start(s) { if (s?.f) { FIELDS.forEach((i, n) => $(i).value = s.f[n] ?? ''); wantMat = s.mat; $('auto').checked = s.auto; $('autoG').checked = !!s.autoG; } whoChanged(); tab(!!s?.room); }
 if (hot?.ready) hot.ready(start); else start(hot?.data);
 for (const id of ['go', 'pick', 'addLink']) $(id).disabled = true;
 drawRoom();
 (async () => {
   const use = n => window.claude?.use ? window.claude.use(n).catch(() => null) : Promise.resolve(null);
   use('sample').then(async s => { sample = s; imgLimit = s ? (await s.limits().catch(() => null))?.images?.maxCount || 0 : 0; drawAll(); });
+  use('mcp').then(m => { mcp = m; $('autoGL').hidden = !m; });
   use('downloads').then(d => { downloads = d; drawRoom(); });
   use('assets').then(a => { assets = a; $('pick').disabled = !a || !db; if (a) usage(); });
   const late = setTimeout(() => say('대화 저장소에 연결하지 못하고 있습니다. 인터넷과 Claude 로그인을 확인해 주세요.', true), 10000);

@@ -71,6 +71,9 @@ a{color:light-dark(#1259a0,#7cc4fa)}
 .three{display:grid;grid-template-columns:1.25fr .9fr 1.15fr;gap:6px}
 .three>*{padding:8px 4px;font-size:15px}
 .btn{display:grid;place-items:center;min-height:44px;border:1px solid var(--line);border-radius:12px;font-weight:600;text-decoration:none;color:var(--ink)}
+#autoBox{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px}
+.wide{width:100%;margin-top:6px}
+.bar>span:last-child{flex:none}
 </style>
 </head>
 <body>
@@ -93,7 +96,7 @@ a{color:light-dark(#1259a0,#7cc4fa)}
       <button class="main" id="go">보내기</button>
     </div>
     <div class="bar">
-      <label class="sw" id="autoL"><input type="checkbox" id="auto" checked>Claude가 바로 답하기</label>
+      <span id="autoBox"><b class="name">바로 답하기</b><label class="sw"><input type="checkbox" id="auto" checked>Claude</label><label class="sw" id="autoGL" hidden><input type="checkbox" id="autoG">Gemini</label></span>
       <span><button type="button" class="quiet" id="openMembers">AI 부르기</button><button type="button" class="quiet" id="openDebate">토론 진행</button></span>
     </div>
   </form>

@@ -1,0 +1,13 @@
+{
+  "name": "ai-room-relay",
+  "private": true,
+  "type": "module",
+  "scripts": { "deploy": "wrangler deploy" },
+  "devDependencies": { "wrangler": "^4.0.0" },
+  "cloudflare": {
+    "bindings": {
+      "GEMINI_API_KEY": { "description": "[Google AI Studio](https://aistudio.google.com/apikey)에서 만든 **무료** Gemini API 키" },
+      "ROOM_KEY": { "description": "직접 정하는 연결 암호. 영문과 숫자로 **16자 이상**. Claude 커넥터에 똑같이 넣습니다." }
+    }
+  }
+}
